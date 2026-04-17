@@ -1,8 +1,13 @@
 package ru.grishin.bookdepository;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.format.DateFormat;
@@ -16,11 +21,15 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 
+import java.io.File;
 import java.util.Date;
 import java.util.UUID;
 
@@ -29,12 +38,17 @@ public class BookFragment extends Fragment {
     private static final String ARG_BOOK_ID = "book_id";
     private static final String DIALOG_DATE = "DialogDate";
     private static final int REQUEST_DATE = 0;
+    private static final int REQUEST_PHOTO = 1;
+    private static final int REQUEST_CAMERA_PERMISSION = 2;  // Запрос разрешения на камеру
 
     private Book mBook;
+    private File mPhotoFile;
     private EditText mTitleField;
     private Button mDateButton;
     private CheckBox mReadedCheckBox;
     private Button mReportButton;
+    private ImageButton mPhotoButton;
+    private ImageView mPhotoView;
 
     public static BookFragment newInstance(UUID bookId) {
         Bundle args = new Bundle();
@@ -47,9 +61,10 @@ public class BookFragment extends Fragment {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setHasOptionsMenu(true);  // ← ВКЛЮЧАЕМ МЕНЮ
+        setHasOptionsMenu(true);
         UUID bookId = (UUID) getArguments().getSerializable(ARG_BOOK_ID);
         mBook = BookLab.get(getActivity()).getBook(bookId);
+        mPhotoFile = BookLab.get(getActivity()).getPhotoFile(mBook);
     }
 
     @Override
@@ -116,10 +131,95 @@ public class BookFragment extends Fragment {
             }
         });
 
+        // ========== НАСТРОЙКА КАМЕРЫ С ЗАПРОСОМ РАЗРЕШЕНИЯ ==========
+        mPhotoButton = v.findViewById(R.id.book_camera);
+        mPhotoView = v.findViewById(R.id.book_photo);
+
+        // Проверяем, есть ли приложение камеры
+        final Intent captureImage = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        PackageManager packageManager = getActivity().getPackageManager();
+        boolean hasCameraApp = captureImage.resolveActivity(packageManager) != null;
+
+        if (hasCameraApp && mPhotoFile != null) {
+            mPhotoButton.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    // Запрашиваем разрешение на камеру перед запуском
+                    requestCameraPermission();
+                }
+            });
+            mPhotoButton.setEnabled(true);
+        } else {
+            mPhotoButton.setEnabled(false);
+            if (mPhotoFile == null) {
+                Toast.makeText(getActivity(), "Не удалось создать файл для фото", Toast.LENGTH_SHORT).show();
+            } else if (!hasCameraApp) {
+                Toast.makeText(getActivity(), "На устройстве нет приложения камеры", Toast.LENGTH_SHORT).show();
+            }
+        }
+
+        updatePhotoView();
+        // =========================================================
+
         return v;
     }
 
-    // Меню
+    // ========== МЕТОДЫ ДЛЯ РАБОТЫ С КАМЕРОЙ ==========
+
+    private void requestCameraPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // Проверяем, есть ли уже разрешение
+            if (getActivity().checkSelfPermission(Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED) {
+                // Запрашиваем разрешение
+                requestPermissions(new String[]{Manifest.permission.CAMERA},
+                        REQUEST_CAMERA_PERMISSION);
+            } else {
+                // Разрешение уже есть, запускаем камеру
+                startCameraIntent();
+            }
+        } else {
+            // Для Android 6.0 и ниже разрешение даётся при установке
+            startCameraIntent();
+        }
+    }
+
+    private void startCameraIntent() {
+        Intent captureImage = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+
+        Uri uri;
+        if (Build.VERSION.SDK_INT < 24) {
+            uri = Uri.fromFile(mPhotoFile);
+        } else {
+            uri = FileProvider.getUriForFile(getActivity(),
+                    getActivity().getPackageName() + ".provider",
+                    mPhotoFile);
+        }
+        captureImage.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+
+        startActivityForResult(captureImage, REQUEST_PHOTO);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == REQUEST_CAMERA_PERMISSION) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                // Разрешение получено, запускаем камеру
+                startCameraIntent();
+            } else {
+                // Разрешение не получено
+                Toast.makeText(getActivity(),
+                        "Для добавления фото требуется разрешение на камеру",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    // ================================================
+
     @Override
     public void onCreateOptionsMenu(Menu menu, MenuInflater inflater) {
         super.onCreateOptionsMenu(menu, inflater);
@@ -157,6 +257,12 @@ public class BookFragment extends Fragment {
                 readedString);
     }
 
+    private void updatePhotoView() {
+        if (mPhotoFile == null || !mPhotoFile.exists()) {
+            mPhotoView.setImageDrawable(null);
+        }
+    }
+
     @Override
     public void onPause() {
         super.onPause();
@@ -165,7 +271,6 @@ public class BookFragment extends Fragment {
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != getActivity().RESULT_OK) {
             return;
         }
@@ -173,6 +278,8 @@ public class BookFragment extends Fragment {
             Date date = (Date) data.getSerializableExtra(DatePickerFragment.EXTRA_DATE);
             mBook.setDate(date);
             updateDate();
+        } else if (requestCode == REQUEST_PHOTO) {
+            updatePhotoView();
         }
     }
 }

@@ -4,7 +4,9 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.os.Environment;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -107,5 +109,19 @@ public class BookLab {
         values.put(BookTable.Cols.DATE, book.getDate().getTime());
         values.put(BookTable.Cols.READED, book.isReaded() ? 1 : 0);
         return values;
+    }
+    public File getPhotoFile(Book book) {
+        File externalFilesDir = mContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES);
+        android.util.Log.d("BookLab", "externalFilesDir = " + externalFilesDir);
+        if (externalFilesDir == null) {
+            return null;
+        }
+        // Создаём папку, если её нет
+        if (!externalFilesDir.exists()) {
+            externalFilesDir.mkdirs();
+        }
+        File file = new File(externalFilesDir, book.getPhotoFilename());
+        android.util.Log.d("BookLab", "photoFile = " + file.getPath());
+        return file;
     }
 }
